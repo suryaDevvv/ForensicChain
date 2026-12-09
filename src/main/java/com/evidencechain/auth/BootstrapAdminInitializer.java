@@ -27,10 +27,12 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
             return;
         }
         if (properties.username() == null || properties.username().isBlank()
-                || properties.password() == null || properties.password().length() < 12) {
+                || properties.username().length() > 50
+                || properties.password() == null || properties.password().isBlank()
+                || properties.password().length() < 12) {
             throw new IllegalStateException(
-                    "BOOTSTRAP_ADMIN_USERNAME and a BOOTSTRAP_ADMIN_PASSWORD of at least 12 characters "
-                            + "are required when no ADMIN user exists");
+                    "BOOTSTRAP_ADMIN_USERNAME (up to 50 chars) and a non-blank BOOTSTRAP_ADMIN_PASSWORD "
+                            + "of at least 12 characters are required when no ADMIN user exists");
         }
         if (users.existsByUsername(properties.username())) {
             throw new IllegalStateException(

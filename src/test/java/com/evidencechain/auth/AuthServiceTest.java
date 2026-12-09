@@ -67,4 +67,20 @@ class AuthServiceTest {
                 });
         verify(users, never()).findByUsername("unknown");
     }
+
+    @Test
+    void loginReturnsIssuedJwtForValidCredentials() {
+        User user = User.create("investigator", "bcrypt-hash", Role.INVESTIGATOR);
+        when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class)))
+                .thenReturn(new UsernamePasswordAuthenticationToken("investigator", null));
+        when(users.findByUsername("investigator")).thenReturn(Optional.of(user));
+        when(jwtService.issue("investigator", Role.INVESTIGATOR))
+                .thenReturn(new JwtService.IssuedToken("jwt-token", 3600L));
+
+        AuthResponse response = authService.login(new LoginRequest("investigator", "valid-password-123"));
+
+        assertThat(response.accessToken()).isEqualTo("jwt-token");
+        assertThat(response.tokenType()).isEqualTo("Bearer");
+        assertThat(response.expiresIn()).isEqualTo(3600L);
+    }
 }

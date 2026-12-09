@@ -30,6 +30,22 @@ class JwtConfigurationTest {
     }
 
     @Test
+    void rejectsInvalidBase64Secret() {
+        assertThatThrownBy(() -> configuration.jwtSecretKey(new JwtProperties("not valid base64!", 3600)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("valid Base64");
+    }
+
+    @Test
+    void rejectsNonPositiveExpirationSeconds() {
+        String validSecret = Base64.getEncoder().encodeToString(new byte[32]);
+
+        assertThatThrownBy(() -> configuration.jwtSecretKey(new JwtProperties(validSecret, 0)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("greater than zero");
+    }
+
+    @Test
     void acceptsRandomSecretOf32Bytes() {
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
