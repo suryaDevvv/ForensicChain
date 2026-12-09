@@ -17,6 +17,10 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: ${EVIDENCE_MAX_FILE_SIZE:10MB}
+      max-request-size: ${EVIDENCE_MAX_REQUEST_SIZE:12MB}
 
 server:
   error:
@@ -29,3 +33,5 @@ evidencechain:
   bootstrap-admin:
     username: ${BOOTSTRAP_ADMIN_USERNAME:}
     password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  crypto:
+    encryption-key-base64: ${EVIDENCE_ENCRYPTION_KEY_BASE64:}

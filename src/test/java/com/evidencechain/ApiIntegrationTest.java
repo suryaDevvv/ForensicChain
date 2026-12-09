@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -38,6 +39,7 @@ class ApiIntegrationTest {
 
     private static final String BOOTSTRAP_PASSWORD = "test-bootstrap-" + UUID.randomUUID();
     private static final String JWT_SECRET = randomSecret();
+    private static final String ENCRYPTION_KEY = randomSecret();
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -49,6 +51,7 @@ class ApiIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("evidencechain.jwt.secret-base64", () -> JWT_SECRET);
         registry.add("evidencechain.jwt.expiration-seconds", () -> "3600");
+        registry.add("evidencechain.crypto.encryption-key-base64", () -> ENCRYPTION_KEY);
         registry.add("evidencechain.bootstrap-admin.username", () -> "integration-admin");
         registry.add("evidencechain.bootstrap-admin.password", () -> BOOTSTRAP_PASSWORD);
     }
@@ -193,6 +196,75 @@ class ApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(tooLongTitle))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updatesOpenCaseMapsStandardMvc4xxErrorsAndForbidsAuditorUpdates() throws Exception {
+        String adminToken = login("integration-admin", BOOTSTRAP_PASSWORD);
+        mvc.perform(post("/api/admin/users")
+                        .header("Authorization", bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"auditor-put","password":"auditor-test-password","role":"AUDITOR"}
+                                """))
+                .andExpect(status().isCreated());
+        String auditorToken = login("auditor-put", "auditor-test-password");
+
+        String investigatorToken = loginAfterRegistration("mvc-error-investigator");
+        MvcResult firstCreated = mvc.perform(post("/api/cases")
+                        .header("Authorization", bearer(investigatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"First case\",\"description\":\"Initial\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String caseId = objectMapper.readTree(firstCreated.getResponse().getContentAsString()).path("id").asText();
+
+        Thread.sleep(5);
+
+        mvc.perform(post("/api/cases")
+                        .header("Authorization", bearer(investigatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Second case\",\"description\":\"Newer\"}"))
+                .andExpect(status().isCreated());
+
+        mvc.perform(put("/api/cases/{id}", caseId)
+                        .header("Authorization", bearer(investigatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"First case updated\",\"description\":\"Edited\",\"status\":\"OPEN\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("First case updated"))
+                .andExpect(jsonPath("$.status").value("OPEN"));
+
+        mvc.perform(get("/api/cases").header("Authorization", bearer(investigatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Second case"));
+
+        mvc.perform(put("/api/cases/{id}", caseId)
+                        .header("Authorization", bearer(auditorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Auditor edit\",\"description\":\"Denied\",\"status\":\"OPEN\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        mvc.perform(get("/api/cases/{id}", UUID.randomUUID())
+                        .header("Authorization", bearer(investigatorToken)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CASE_NOT_FOUND"));
+
+        mvc.perform(get("/api/cases/not-a-uuid")
+                        .header("Authorization", bearer(investigatorToken)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+        mvc.perform(delete("/api/cases/{id}", caseId)
+                        .header("Authorization", bearer(investigatorToken)))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+
+        mvc.perform(get("/api/nonexistent-endpoint")
+                        .header("Authorization", bearer(investigatorToken)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
 
     private String loginAfterRegistration(String username) throws Exception {

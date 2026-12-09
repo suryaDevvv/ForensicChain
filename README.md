@@ -1,6 +1,10 @@
-# EvidenceChain — Phase 1
+# EvidenceChain — Phases 1 & 2
 
-EvidenceChain Phase 1 provides stateless JWT authentication, role-based user administration, and case management backed by PostgreSQL. This phase does not include evidence upload, encryption, custody ledgers, or AI analysis.
+EvidenceChain is a tamper-evident digital forensics platform backed by PostgreSQL:
+- **Phase 1**: Stateless JWT authentication, role-based user administration, and case management.
+- **Phase 2**: Encrypted evidence ingestion and retrieval (AES-256-GCM + SHA-256), immutable hash-chained custody ledgers, and cryptographic integrity verification.
+
+Reporting (`report`) and AI analysis are reserved for later phases.
 
 ## Requirements
 
@@ -12,7 +16,7 @@ EvidenceChain Phase 1 provides stateless JWT authentication, role-based user adm
 
 1. Copy `.env.example` to `.env`.
 2. Set `POSTGRES_PASSWORD` and `DB_PASSWORD` to the same local database password. Set `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`; the bootstrap password must be at least 12 characters.
-3. Set `JWT_SECRET_BASE64` to Base64 encoding of at least 32 random bytes. For example, in PowerShell:
+3. Set `JWT_SECRET_BASE64` and `EVIDENCE_ENCRYPTION_KEY_BASE64` to Base64 encodings of 32 random bytes (separate keys). For example, in PowerShell:
 
    ```powershell
    $bytes = New-Object byte[] 32
@@ -20,7 +24,7 @@ EvidenceChain Phase 1 provides stateless JWT authentication, role-based user adm
    [Convert]::ToBase64String($bytes)
    ```
 
-   Put the generated value in `.env`. Keep `.env` private; it is ignored by Git.
+   Put the generated values in `.env`. Keep `.env` private; it is ignored by Git.
 
 4. Start PostgreSQL and run the tests:
 
@@ -56,8 +60,16 @@ All requests and responses use JSON. New public registrations always receive the
 | `GET` | `/api/cases` | Any authenticated role | List cases, newest first |
 | `GET` | `/api/cases/{id}` | Any authenticated role | Read one case |
 | `PUT` | `/api/cases/{id}` | ADMIN, INVESTIGATOR | Update an OPEN case or close it |
+| `POST` | `/api/cases/{caseId}/evidence` | ADMIN, INVESTIGATOR | Upload evidence (`multipart/form-data`), SHA-256 hash + AES-256-GCM encrypt, create genesis `INGESTED` event |
+| `GET` | `/api/cases/{caseId}/evidence` | Any authenticated role | List evidence metadata for a case, newest first |
+| `GET` | `/api/evidence/{evidenceId}` | Any authenticated role | Read evidence metadata |
+| `GET` | `/api/evidence/{evidenceId}/download` | Any authenticated role | Verify integrity, decrypt payload, record `ACCESSED` custody event, and download bytes |
+| `PATCH` | `/api/evidence/{evidenceId}/status` | ADMIN, INVESTIGATOR | Transition `ACTIVE` evidence to `ARCHIVED` and record `ARCHIVED` event |
+| `GET` | `/api/evidence/{evidenceId}/verify` | Any authenticated role | Verify AES-256-GCM tag, SHA-256 digest, and full custody hash chain |
+| `GET` | `/api/evidence/{evidenceId}/custody` | Any authenticated role | List custody ledger events in sequence order |
+| `POST` | `/api/evidence/{evidenceId}/custody` | ADMIN, INVESTIGATOR | Append a manual custody event (`TRANSFERRED`, `ANALYZED`, or `REVIEWED`) |
 
-There is no delete endpoint. Errors use a consistent JSON response with `timestamp`, `status`, `code`, `message`, and `path` fields. Login returns the same 401 error for an unknown username and an incorrect password.
+There is no delete endpoint for cases, evidence, or custody records. Evidence uploads and manual custody entries are rejected (`409 Conflict`) once a case is `CLOSED` or evidence is `ARCHIVED`. Errors use a consistent JSON response with `timestamp`, `status`, `code`, `message`, and `path` fields. Login returns the same 401 error for an unknown username and an incorrect password.
 
 ## Example requests (PowerShell)
 
@@ -92,9 +104,14 @@ The final request above returns 403. A protected request without a bearer token 
 curl.exe -i http://localhost:8080/api/cases
 ```
 
-## Phase 1 data model
+## Data model
 
-- `users`: `id`, `username`, `password_hash`, `role`, `created_at`.
-- `cases`: `id`, `title`, `description`, `status`, `created_by`, `created_at`.
+- **V1**:
+  - `users`: `id`, `username`, `password_hash`, `role`, `created_at`.
+  - `cases`: `id`, `title`, `description`, `status`, `created_by`, `created_at`.
+- **V2**:
+  - `evidence`: `id`, `case_id`, `filename`, `content_type`, `size_bytes`, `sha256_hash`, `status`, `description`, `collected_by`, `collected_at`.
+  - `evidence_blobs`: `evidence_id`, `iv`, `encrypted_content`.
+  - `custody_events`: `id`, `evidence_id`, `sequence_number`, `action`, `actor_id`, `actor_username`, `notes`, `evidence_sha256`, `previous_hash`, `entry_hash`, `occurred_at`.
 
-Later phases should add their schema changes as new Flyway migrations; do not edit the already-applied V1 migration.
+Later phases should add their schema changes as new Flyway migrations (`V3__...`); do not edit already-applied migrations.
